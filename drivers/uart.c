@@ -9,6 +9,16 @@
 #define UART_TX_PIN 0
 #define UART_RX_PIN 1
 
+bool console_try_getc(char *c)
+{
+    if (!uart_is_readable(UART_PORT))
+        return false;
+
+    *c = uart_getc(UART_PORT);
+
+    return true;
+}
+
 void console_init(void)
 {
     uart_init(UART_PORT, UART_BAUD);
@@ -64,3 +74,16 @@ void console_putdec(uint32_t value)
         console_putc(buffer[--i]);
 }
 
+void console_putdec64(uint64_t value)
+{
+    char buffer[20];
+    unsigned int i = 0;
+
+    do {
+        buffer[i++] = '0' + (value % 10);
+        value /= 10;
+    } while (value != 0);
+
+    while (i > 0)
+        console_putc(buffer[--i]);
+}

@@ -23,6 +23,7 @@ add_executable(pico_os
     kernel/shell.c
     drivers/uart.c
     drivers/led.c
+    drivers/timer.c
 )
 
 target_include_directories(pico_os PRIVATE include)
@@ -33,6 +34,8 @@ target_link_libraries(pico_os
     hardware_gpio
     hardware_watchdog
     pico_cyw43_arch_none
+    pico_time
+    hardware_sync
 )
 
 target_compile_options(pico_os PRIVATE
