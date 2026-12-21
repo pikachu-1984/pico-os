@@ -1,6 +1,8 @@
 
 #include <stdint.h>
 #include <string.h>
+#include "panic.h"
+#include "trap.h"
 
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
@@ -55,6 +57,8 @@ static void show_help(void)
         "help     	Show available commands\n"
         "cpu      	Show CPU information\n"
         "uptime   	Show system uptime\n"
+        "panic		Trigger a kernel panic\n"
+        "trap		Trigger an illegal instruction\n"
         "led on   	Turn LED on\n"
         "led off  	Turn LED off\n"
         "echo     	Print text\n"
@@ -118,6 +122,12 @@ static void execute_command(const char *cmd)
     }
     else if (strcmp(cmd, "uptime") == 0) {
         show_uptime();
+    }
+    else if (strcmp(command, "panic") == 0) {
+        kernel_panic("Manual panic requested");
+    }
+    else if (strcmp(command, "trap") == 0) {
+        trap_test();
     }
     else if (strcmp(cmd, "led on") == 0) {
 //        gpio_put(PICO_DEFAULT_LED_PIN, 1);

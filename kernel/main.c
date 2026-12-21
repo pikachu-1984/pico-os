@@ -4,6 +4,8 @@
 #include "shell.h"
 #include "led.h"
 #include "timer.h"
+#include "panic.h"
+#include "trap.h"
 
 #ifndef __riscv
 #error "PicoOS must be compiled for RISC-V"
@@ -12,6 +14,7 @@
 int main(void)
 {
     console_init();
+    trap_init();
 
 //    gpio_init(PICO_DEFAULT_LED_PIN);
 //    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
