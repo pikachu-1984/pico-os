@@ -1,8 +1,10 @@
 
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include "panic.h"
 #include "trap.h"
+#include "heap.h"
 
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
@@ -56,6 +58,8 @@ static void show_help(void)
     console_puts(
         "help     	Show available commands\n"
         "cpu      	Show CPU information\n"
+        "mem		Display kernel heap statistics\n"
+        "heaptest	Run kernel heap tests\n"
         "uptime   	Show system uptime\n"
         "panic		Trigger a kernel panic\n"
         "trap		Trigger an illegal instruction\n"
@@ -109,6 +113,162 @@ static void cmd_ticks(void)
     console_puts(" Hz\n");
 }
 
+static void cmd_mem(void)
+{
+    heap_stats_t stats;
+    char buffer[256];
+
+    heap_get_stats(&stats);
+
+    snprintf(
+        buffer,
+        sizeof(buffer),
+        "\nKernel heap:\n"
+        "  Total        : %zu bytes\n"
+        "  Used         : %zu bytes\n"
+        "  Free         : %zu bytes\n"
+        "  Overhead     : %zu bytes\n"
+        "  Blocks       : %zu\n"
+        "  Used blocks  : %zu\n"
+        "  Free blocks  : %zu\n"
+        "  Largest free : %zu bytes\n",
+        stats.total,
+        stats.used,
+        stats.free,
+        stats.overhead,
+        stats.blocks,
+        stats.used_blocks,
+        stats.free_blocks,
+        stats.largest_free
+    );
+
+    console_puts(buffer);
+}
+
+
+static void cmd_heaptest(void)
+{
+    heap_stats_t before;
+    heap_stats_t after;
+
+    heap_get_stats(&before);
+
+    console_puts("Running kernel heap tests...\n");
+
+    /* Test 1: Basic allocation */
+    void *a = kmalloc(1024);
+    void *b = kmalloc(512);
+    void *c = kmalloc(256);
+
+    if (!a || !b || !c)
+        kernel_panic("Heap test: allocation failed");
+
+    console_puts("[PASS] Basic allocation\n");
+
+    /* Test 2: Alignment */
+    if (((uintptr_t)a % HEAP_ALIGNMENT) ||
+        ((uintptr_t)b % HEAP_ALIGNMENT) ||
+        ((uintptr_t)c % HEAP_ALIGNMENT)) {
+        kernel_panic("Heap test: alignment failed");
+    }
+
+    console_puts("[PASS] Memory alignment\n");
+
+    /* Test 3: Write and verify allocated memory */
+    memset(a, 0xAA, 1024);
+    memset(b, 0xBB, 512);
+    memset(c, 0xCC, 256);
+
+    for (size_t i = 0; i < 1024; i++) {
+        if (((uint8_t *)a)[i] != 0xAA)
+            kernel_panic("Heap test: block A corrupted");
+    }
+
+    for (size_t i = 0; i < 512; i++) {
+        if (((uint8_t *)b)[i] != 0xBB)
+            kernel_panic("Heap test: block B corrupted");
+    }
+
+    for (size_t i = 0; i < 256; i++) {
+        if (((uint8_t *)c)[i] != 0xCC)
+            kernel_panic("Heap test: block C corrupted");
+    }
+
+    console_puts("[PASS] Memory integrity\n");
+
+    /* Test 4: First-fit reuse */
+    kfree(b);
+
+    void *d = kmalloc(128);
+
+    if (d != b)
+        kernel_panic("Heap test: first-fit failed");
+
+    console_puts("[PASS] First-fit reuse\n");
+
+    /* Test 5: Release and coalesce */
+    kfree(d);
+    kfree(a);
+    kfree(c);
+
+    heap_get_stats(&after);
+
+    if (after.used != before.used ||
+        after.free != before.free ||
+        after.blocks != before.blocks ||
+        after.largest_free != before.largest_free) {
+        kernel_panic("Heap test: coalescing failed");
+    }
+
+    console_puts("[PASS] Block coalescing\n");
+
+    /* Test 6: Exhaust largest available block */
+    void *large = kmalloc(after.largest_free);
+
+    if (large == NULL)
+        kernel_panic("Heap test: large allocation failed");
+
+    kfree(large);
+
+    console_puts("[PASS] Large allocation\n");
+
+    /* Test 7: Out of memory */
+    if (kmalloc(KERNEL_HEAP_SIZE) != NULL)
+        kernel_panic("Heap test: oversized allocation");
+
+    console_puts("[PASS] Out-of-memory handling\n");
+
+    /* Test 8: Edge cases */
+    if (kmalloc(0) != NULL)
+        kernel_panic("Heap test: zero-size allocation");
+
+    if (kmalloc(SIZE_MAX) != NULL)
+        kernel_panic("Heap test: size overflow");
+
+    kfree(NULL);
+
+    console_puts("[PASS] Edge cases\n");
+
+    /* Test 9: Final accounting */
+    heap_get_stats(&after);
+
+    if (after.total !=
+        after.used + after.free + after.overhead) {
+        kernel_panic("Heap test: accounting failed");
+    }
+
+    if (after.used != before.used ||
+        after.free != before.free ||
+        after.blocks != before.blocks) {
+        kernel_panic("Heap test: memory leak");
+    }
+
+    console_puts("[PASS] Heap accounting\n");
+
+    console_puts("All heap tests passed.\n");
+}
+
+
 static void execute_command(const char *cmd)
 {
     if (strcmp(cmd, "") == 0) {
@@ -119,6 +279,26 @@ static void execute_command(const char *cmd)
     }
     else if (strcmp(cmd, "cpu") == 0) {
         show_cpu();
+    }
+    else if (strcmp(command, "mem") == 0) {
+        cmd_mem();
+    }
+    else if (strcmp(command, "heaptest") == 0) {
+        cmd_heaptest();
+    }
+    else if (strcmp(command, "heapdouble") == 0) {
+        void *ptr = kmalloc(64);
+
+        if (!ptr)
+            kernel_panic("Test allocation failed");
+
+        kfree(ptr);
+        kfree(ptr);
+    }
+    else if (strcmp(command, "heapbad") == 0) {
+        uint32_t local = 0;
+
+        kfree(&local);
     }
     else if (strcmp(cmd, "uptime") == 0) {
         show_uptime();

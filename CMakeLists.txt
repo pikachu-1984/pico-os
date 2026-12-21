@@ -26,6 +26,7 @@ add_executable(pico_os
     drivers/timer.c
     kernel/panic.c
     kernel/trap.c
+    kernel/heap.c
 )
 
 target_include_directories(pico_os PRIVATE include)

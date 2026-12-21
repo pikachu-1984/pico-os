@@ -6,6 +6,7 @@
 #include "timer.h"
 #include "panic.h"
 #include "trap.h"
+#include "heap.h"
 
 #ifndef __riscv
 #error "PicoOS must be compiled for RISC-V"
@@ -14,7 +15,11 @@
 int main(void)
 {
     console_init();
+
     trap_init();
+
+    heap_init();
+    
 
 //    gpio_init(PICO_DEFAULT_LED_PIN);
 //    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
@@ -22,20 +27,23 @@ int main(void)
 
     console_puts("\n");
     console_puts("================================\n");
-    console_puts("     PicoOS v0.0.2 with LED blink\n");
+    console_puts("         PicoOS v0.0.2\n");
     console_puts("     RP2350 / Hazard3 RISC-V\n");
     console_puts("================================\n");
     console_puts("\n");
 
+
+    console_puts("[ OK ] UART initialized\n");
+
+    console_puts("[ OK ] Kernel initialized\n");
+
+    console_puts("[ OK ] Kernel heap initialized (64 KiB)\n");
+ 
     if (led_init() == 0) {
         console_puts("[ OK ] LED initialized\n");
     } else {
         console_puts("[FAIL] LED initialization\n");
     }
-
-
-    console_puts("[ OK ] UART initialized\n");
-    console_puts("[ OK ] Kernel initialized\n");
 
     if (!timer_init()) {
     console_puts("[FAIL] Kernel timer\n");
@@ -45,7 +53,6 @@ int main(void)
     }
 
     console_puts("[ OK ] Kernel timer: 100 Hz\n");
-
 
     console_puts("\n");
     console_puts("Type 'help' for available commands.\n");
