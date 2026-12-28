@@ -13,6 +13,7 @@
 #include "shell.h"
 #include "led.h"
 #include "timer.h"
+#include "task.h"
 
 #define SHELL_BUFFER_SIZE 128
 
@@ -58,6 +59,8 @@ static void show_help(void)
     console_puts(
         "help     	Show available commands\n"
         "cpu      	Show CPU information\n"
+        "ps         	Show kernel tasks\n"
+        "tasktest   	Create two demonstration tasks\n"
         "mem		Display kernel heap statistics\n"
         "heaptest	Run kernel heap tests\n"
         "uptime   	Show system uptime\n"
@@ -111,6 +114,89 @@ static void cmd_ticks(void)
     console_puts("Tick frequency: ");
     console_putdec(TIMER_HZ);
     console_puts(" Hz\n");
+}
+
+static void cmd_ps(void)
+{
+    task_info_t info;
+    char buffer[128];
+
+    console_puts(
+        "PID  NAME             STATE"
+        "       STACK    SWITCHES\n"
+    );
+
+    for (unsigned int i = 0; i < TASK_MAX; i++) {
+
+        if (!task_get_info(i, &info))
+            continue;
+
+        snprintf(
+            buffer,
+            sizeof(buffer),
+            "%-4d %-16s %-11s %-8zu %lu\n",
+            info.id,
+            info.name,
+            task_state_name(info.state),
+            info.stack_size,
+            (unsigned long)info.switches
+        );
+
+        console_puts(buffer);
+    }
+}
+
+static void demo_task(void *arg)
+{
+    const char *name = arg;
+
+    for (unsigned int i = 1; i <= 5; i++) {
+
+        console_puts("\nTask ");
+        console_puts(name);
+
+        console_puts(" iteration ");
+        console_putdec(i);
+
+        console_puts("\n");
+
+        task_sleep(1000);
+    }
+
+    console_puts("Task ");
+    console_puts(name);
+    console_puts(" finished.\n");
+
+    /*
+     * Returning from this function
+     * automatically terminates the task.
+     */
+}
+
+static void cmd_tasktest(void)
+{
+    int a = task_create(
+        "demo_a",
+        demo_task,
+        (void *)"A",
+        4096
+    );
+
+    int b = task_create(
+        "demo_b",
+        demo_task,
+        (void *)"B",
+        4096
+    );
+
+    if (a < 0 || b < 0) {
+        console_puts(
+            "Could not create both demo tasks.\n"
+        );
+        return;
+    }
+
+    console_puts("Demo tasks created.\n");
 }
 
 static void cmd_mem(void)
@@ -279,6 +365,12 @@ static void execute_command(const char *cmd)
     }
     else if (strcmp(cmd, "cpu") == 0) {
         show_cpu();
+    }
+    else if (strcmp(cmd, "ps") == 0) {
+        cmd_ps();
+    }
+    else if (strcmp(cmd, "tasktest") == 0) {
+        cmd_tasktest();
     }
     else if (strcmp(command, "mem") == 0) {
         cmd_mem();

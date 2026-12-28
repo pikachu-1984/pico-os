@@ -7,10 +7,35 @@
 #include "panic.h"
 #include "trap.h"
 #include "heap.h"
+#include "task.h"
 
 #ifndef __riscv
 #error "PicoOS must be compiled for RISC-V"
 #endif
+
+static void shell_task(void *arg)
+{
+    (void)arg;
+
+    shell_init();
+
+    while (1) {
+        shell_poll();
+
+        task_yield();
+    }
+}
+
+static void led_task(void *arg)
+{
+    (void)arg;
+
+    while (1) {
+        led_poll();
+
+        task_sleep(10);
+    }
+}
 
 int main(void)
 {
@@ -27,7 +52,7 @@ int main(void)
 
     console_puts("\n");
     console_puts("================================\n");
-    console_puts("         PicoOS v0.0.2\n");
+    console_puts("         PicoOS v0.0.3\n");
     console_puts("     RP2350 / Hazard3 RISC-V\n");
     console_puts("================================\n");
     console_puts("\n");
@@ -54,19 +79,24 @@ int main(void)
 
     console_puts("[ OK ] Kernel timer: 100 Hz\n");
 
+    if (task_create("shell", shell_task,
+                    NULL, 8192) < 0) {
+        kernel_panic("Failed to create shell task");
+    }
+
+    if (task_create("led", led_task,
+                    NULL, 8192) < 0) {
+        kernel_panic("Failed to create LED task");
+    }
+
+    console_puts("[ OK ] Kernel tasks created\n");
+    console_puts("[ OK ] Starting scheduler\n");
+
     console_puts("\n");
     console_puts("Type 'help' for available commands.\n");
     console_puts("\n");
 
-    shell_init();
+    scheduler_start();
 
-    while (1) {
-        shell_poll();
-        led_poll();
-
-        tight_loop_contents();
-    }
-
-return 0;
 }
 

@@ -27,6 +27,8 @@ add_executable(pico_os
     kernel/panic.c
     kernel/trap.c
     kernel/heap.c
+    kernel/task.c
+    arch/riscv/context.S
 )
 
 target_include_directories(pico_os PRIVATE include)
