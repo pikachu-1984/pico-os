@@ -52,7 +52,7 @@ int main(void)
 
     console_puts("\n");
     console_puts("================================\n");
-    console_puts("         PicoOS v0.0.3\n");
+    console_puts("         PicoOS v0.0.4\n");
     console_puts("     RP2350 / Hazard3 RISC-V\n");
     console_puts("================================\n");
     console_puts("\n");

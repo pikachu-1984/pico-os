@@ -29,6 +29,7 @@ add_executable(pico_os
     kernel/heap.c
     kernel/task.c
     arch/riscv/context.S
+    arch/riscv/context_test.S
 )
 
 target_include_directories(pico_os PRIVATE include)

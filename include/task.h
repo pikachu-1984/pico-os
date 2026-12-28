@@ -22,9 +22,22 @@ typedef struct {
     int id;
     char name[TASK_NAME_MAX];
     task_state_t state;
+
     size_t stack_size;
+    size_t stack_used;
+
     uint32_t switches;
+    uint64_t runtime_us;
 } task_info_t;
+
+typedef struct {
+    uint64_t elapsed_us;
+    uint64_t active_us;
+    uint64_t idle_us;
+    uint64_t scheduler_us;
+
+    uint64_t dispatches;
+} scheduler_stats_t;
 
 int task_create(
     const char *name,
@@ -45,6 +58,8 @@ bool task_get_info(
 );
 
 const char *task_state_name(task_state_t state);
+
+void scheduler_get_stats(scheduler_stats_t *stats);
 
 _Noreturn void scheduler_start(void);
 

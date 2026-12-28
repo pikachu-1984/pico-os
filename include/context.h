@@ -11,6 +11,8 @@ typedef struct {
     uint32_t s[12];
 } context_t;
 
+int context_selftest(unsigned int rounds);
+
 _Static_assert(offsetof(context_t, ra) == 0,
                "Invalid RA offset");
 

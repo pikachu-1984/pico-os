@@ -14,12 +14,51 @@
 #include "led.h"
 #include "timer.h"
 #include "task.h"
+#include "context.h"
 
 #define SHELL_BUFFER_SIZE 128
 
 static char command[SHELL_BUFFER_SIZE];
 static unsigned int length = 0;
 static bool previous_cr = false;
+
+//Helper functions
+
+static void print_runtime(
+    const char *name,
+    uint64_t us)
+{
+    console_puts(name);
+
+    console_putdec64(us / 1000);
+
+    console_puts(" ms\n");
+}
+
+static void print_percentage(
+    const char *name,
+    uint64_t part,
+    uint64_t total)
+{
+    uint32_t permille = 0;
+
+    if (total != 0) {
+        permille =
+            (uint32_t)((part * 1000ULL) / total);
+    }
+
+    console_puts(name);
+
+    console_putdec(permille / 10);
+
+    console_putc('.');
+
+    console_putdec(permille % 10);
+
+    console_puts("%\n");
+}
+
+//End of helper functions
 
 static uint32_t read_mhartid(void)
 {
@@ -56,25 +95,50 @@ static uint32_t read_mstatus(void)
 
 static void show_help(void)
 {
-    console_puts(
-        "help     	Show available commands\n"
-        "cpu      	Show CPU information\n"
-        "ps         	Show kernel tasks\n"
-        "tasktest   	Create two demonstration tasks\n"
-        "mem		Display kernel heap statistics\n"
-        "heaptest	Run kernel heap tests\n"
-        "uptime   	Show system uptime\n"
-        "panic		Trigger a kernel panic\n"
-        "trap		Trigger an illegal instruction\n"
-        "led on   	Turn LED on\n"
-        "led off  	Turn LED off\n"
-        "echo     	Print text\n"
-        "clear    	Clear terminal\n"
-        "ticks	  	Kernel tick counter\n"
-        "led blink 	Blink the LED\n"
-        "led stop 	Stop LED blinking\n"
-        "reboot   	Restart system\n"
-    );
+    static const struct {
+        const char *name;
+        const char *description;
+    } commands[] = {
+        {"help",       "Show available commands"},
+        {"cpu",        "Show CPU information"},
+        {"ps",         "Show kernel tasks"},
+        {"sched",      "Show scheduler statistics"},
+        {"tasktest",   "Create two demonstration tasks"},
+        {"idletest",   "Test the kernel idle task"},
+        {"schedtest",  "Stress-test context switching"},
+        {"mem",        "Display kernel heap statistics"},
+        {"heaptest",   "Run kernel heap tests"},
+        {"heapdouble", "Trigger double-free panic"},
+        {"heapbad",    "Trigger invalid-free panic"},
+        {"uptime",     "Show system uptime"},
+        {"panic",      "Trigger a kernel panic"},
+        {"trap",       "Trigger an illegal instruction"},
+        {"led on",     "Turn LED on"},
+        {"led off",    "Turn LED off"},
+        {"echo",       "Print text"},
+        {"clear",      "Clear terminal"},
+        {"ticks",      "Kernel tick counter"},
+        {"led blink",  "Blink the LED"},
+        {"led stop",   "Stop LED blinking"},
+        {"reboot",     "Restart system"},
+    };
+
+    char buffer[128];
+
+    for (size_t i = 0;
+         i < sizeof(commands) / sizeof(commands[0]);
+         i++) {
+
+        snprintf(
+            buffer,
+            sizeof(buffer),
+            "%-16s %s\n",
+            commands[i].name,
+            commands[i].description
+        );
+
+        console_puts(buffer);
+    }
 }
 
 static void show_cpu(void)
@@ -103,6 +167,120 @@ static void show_uptime(void)
     console_puts(" seconds\n");
 }
 
+// Diagnostic commands
+static void cmd_idletest(void)
+{
+    scheduler_stats_t before;
+    scheduler_stats_t after;
+
+    console_puts(
+        "Sleeping shell task for 1000 ms...\n"
+    );
+
+    scheduler_get_stats(&before);
+
+    task_sleep(1000);
+
+    scheduler_get_stats(&after);
+
+    uint64_t idle_delta =
+        after.idle_us - before.idle_us;
+
+    uint64_t elapsed_delta =
+        after.elapsed_us - before.elapsed_us;
+
+    print_runtime(
+        "Elapsed time: ",
+        elapsed_delta
+    );
+
+    print_runtime(
+        "Idle time   : ",
+        idle_delta
+    );
+
+    print_percentage(
+        "Idle usage  : ",
+        idle_delta,
+        elapsed_delta
+    );
+}
+
+static volatile bool stress_done = false;
+
+static void stress_worker(void *arg)
+{
+    (void)arg;
+
+    if (!context_selftest(1000)) {
+        kernel_panic(
+            "Worker context test failed"
+        );
+    }
+
+    stress_done = true;
+}
+
+static void cmd_schedtest(void)
+{
+    stress_done = false;
+
+    console_puts(
+        "Running scheduler stress test...\n"
+    );
+
+    int id = task_create(
+        "stress",
+        stress_worker,
+        NULL,
+        4096
+    );
+
+    if (id < 0) {
+        console_puts(
+            "[FAIL] Cannot create stress task\n"
+        );
+        return;
+    }
+
+    uint64_t start = time_us_64();
+
+    if (!context_selftest(1000)) {
+        kernel_panic(
+            "Shell context test failed"
+        );
+    }
+
+    console_puts(
+        "[PASS] Shell context preserved\n"
+    );
+
+    while (!stress_done)
+        task_yield();
+
+    console_puts(
+        "[PASS] Worker context preserved\n"
+    );
+
+    uint64_t elapsed =
+        time_us_64() - start;
+
+    console_puts(
+        "[PASS] 2000 register-preservation tests\n"
+    );
+
+    console_puts("Test duration: ");
+    console_putdec64(elapsed);
+    console_puts(" us\n");
+
+    console_puts(
+        "Scheduler stress test passed.\n"
+    );
+}
+
+//End of diagnostic commands
+
+
 static void cmd_ticks(void)
 {
     uint64_t ticks = timer_get_ticks();
@@ -119,11 +297,12 @@ static void cmd_ticks(void)
 static void cmd_ps(void)
 {
     task_info_t info;
-    char buffer[128];
+    char buffer[160];
 
     console_puts(
         "PID  NAME             STATE"
-        "       STACK    SWITCHES\n"
+        "       STACK USED    SWITCHES"
+        "    TIME(ms)\n"
     );
 
     for (unsigned int i = 0; i < TASK_MAX; i++) {
@@ -134,16 +313,71 @@ static void cmd_ps(void)
         snprintf(
             buffer,
             sizeof(buffer),
-            "%-4d %-16s %-11s %-8zu %lu\n",
+            "%-4d %-16s %-11s "
+            "%5zu/%-7zu %-11lu %llu\n",
             info.id,
             info.name,
             task_state_name(info.state),
+            info.stack_used,
             info.stack_size,
-            (unsigned long)info.switches
+            (unsigned long)info.switches,
+            (unsigned long long)
+                (info.runtime_us / 1000)
         );
 
         console_puts(buffer);
     }
+}
+
+static void cmd_sched(void)
+{
+    scheduler_stats_t stats;
+
+    scheduler_get_stats(&stats);
+
+    console_puts("\nScheduler statistics:\n");
+
+    print_runtime(
+        "  Elapsed   : ",
+        stats.elapsed_us
+    );
+
+    print_runtime(
+        "  Active    : ",
+        stats.active_us
+    );
+
+    print_runtime(
+        "  Idle      : ",
+        stats.idle_us
+    );
+
+    print_runtime(
+        "  Scheduler : ",
+        stats.scheduler_us
+    );
+
+    console_puts("  Dispatches: ");
+    console_putdec64(stats.dispatches);
+    console_puts("\n\n");
+
+    print_percentage(
+        "  Active    : ",
+        stats.active_us,
+        stats.elapsed_us
+    );
+
+    print_percentage(
+        "  Idle      : ",
+        stats.idle_us,
+        stats.elapsed_us
+    );
+
+    print_percentage(
+        "  Scheduler : ",
+        stats.scheduler_us,
+        stats.elapsed_us
+    );
 }
 
 static void demo_task(void *arg)
@@ -369,8 +603,17 @@ static void execute_command(const char *cmd)
     else if (strcmp(cmd, "ps") == 0) {
         cmd_ps();
     }
+    else if (strcmp(cmd, "sched") == 0) {
+        cmd_sched();
+    }
     else if (strcmp(cmd, "tasktest") == 0) {
         cmd_tasktest();
+    }
+    else if (strcmp(cmd, "idletest") == 0) {
+        cmd_idletest();
+    }
+    else if (strcmp(cmd, "schedtest") == 0) {
+        cmd_schedtest();
     }
     else if (strcmp(command, "mem") == 0) {
         cmd_mem();
@@ -402,13 +645,11 @@ static void execute_command(const char *cmd)
         trap_test();
     }
     else if (strcmp(cmd, "led on") == 0) {
-//        gpio_put(PICO_DEFAULT_LED_PIN, 1);
         led_blink_stop();
         led_set(true);
         console_puts("LED enabled.\n");
     }
     else if (strcmp(cmd, "led off") == 0) {
-//        gpio_put(PICO_DEFAULT_LED_PIN, 0);
         led_blink_stop();
         led_set(false);
         console_puts("LED disabled.\n");

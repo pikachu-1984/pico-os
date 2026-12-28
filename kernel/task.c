@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "pico.h"
+#include "pico/time.h"
 
 #define STACK_MIN_SIZE  1024u
 #define STACK_GUARD_SIZE  16u
@@ -30,6 +31,9 @@ typedef struct {
     uint64_t sleep_ticks;
 
     uint32_t switches;
+
+    size_t stack_peak;
+    uint64_t runtime_us;
 } task_t;
 
 static task_t tasks[TASK_MAX];
@@ -41,6 +45,15 @@ static context_t scheduler_context;
 static unsigned int next_slot = 0;
 
 static bool scheduler_running = false;
+
+static uint64_t scheduler_started_us;
+static uint64_t dispatch_started_us;
+
+static uint64_t total_active_us;
+static uint64_t total_idle_us;
+static uint64_t total_dispatches;
+
+static task_t *idle_task = NULL;
 
 
 /* Scheduling must occur with interrupts enabled. */
@@ -70,7 +83,7 @@ static task_t *require_current_task(void)
 
 
 /* Check the stack boundary marker and saved SP. */
-static void check_stack(const task_t *task)
+static void check_stack(task_t *task)
 {
     const uint32_t *guard =
         (const uint32_t *)task->stack;
@@ -93,10 +106,63 @@ static void check_stack(const task_t *task)
 
     if (sp < bottom || sp > top ||
         (sp & 0xFu) != 0) {
+
         kernel_panic("Invalid task stack pointer");
     }
+
+    size_t used = top - sp;
+
+    if (used > task->stack_peak)
+        task->stack_peak = used;
 }
 
+static size_t task_stack_used(task_t *task)
+{
+    const volatile uint8_t *bottom =
+        task->stack + STACK_GUARD_SIZE;
+
+    size_t untouched = 0;
+
+    while (untouched < task->stack_size &&
+           bottom[untouched] == 0xA5u) {
+
+        untouched++;
+    }
+
+    size_t used =
+        task->stack_size - untouched;
+
+    /*
+     * Also inspect the live SP if this is
+     * the currently executing task.
+     */
+    if (task == current_task) {
+
+        uintptr_t sp;
+
+        __asm__ volatile ("mv %0, sp"
+                          : "=r"(sp));
+
+        uintptr_t low =
+            (uintptr_t)bottom;
+
+        uintptr_t top =
+            low + task->stack_size;
+
+        if (sp < low || sp > top)
+            kernel_panic("Current stack overflow");
+
+        size_t live_used = top - sp;
+
+        if (live_used > used)
+            used = live_used;
+    }
+
+    if (used > task->stack_peak)
+        task->stack_peak = used;
+
+    return task->stack_peak;
+}
 
 /* Entry point for every newly created task. */
 static _Noreturn void task_bootstrap(void)
@@ -113,11 +179,13 @@ static _Noreturn void task_bootstrap(void)
 }
 
 
-int task_create(
+int create_task(
     const char *name,
     task_entry_t entry,
     void *arg,
-    size_t stack_size)
+    size_t stack_size,
+    bool is_idle
+)
 {
     if (!name || !entry)
         return -1;
@@ -137,12 +205,20 @@ int task_create(
 
     task_t *task = NULL;
 
-    for (unsigned int i = 0; i < TASK_MAX; i++) {
+    unsigned int begin =
+        is_idle ? TASK_MAX - 1 : 0;
+
+    unsigned int end =
+        is_idle ? TASK_MAX : TASK_MAX - 1;
+
+    for (unsigned int i = begin; i < end; i++) {
+
         if (tasks[i].state == TASK_UNUSED) {
             task = &tasks[i];
             break;
         }
     }
+
 
     if (!task)
         return -1;
@@ -200,6 +276,34 @@ int task_create(
     task->state = TASK_READY;
 
     return task->id;
+}
+
+int task_create(
+    const char *name,
+    task_entry_t entry,
+    void *arg,
+    size_t stack_size
+)
+{
+    return create_task(
+        name,
+        entry,
+        arg,
+        stack_size,
+        false
+    );
+}
+
+static void idle_entry(void *arg)
+{
+    (void)arg;
+
+    while (1) {
+
+        __asm__ volatile ("wfi" ::: "memory");
+
+        task_yield();
+    }
 }
 
 
@@ -284,25 +388,29 @@ static void wake_sleeping_tasks(void)
     }
 }
 
-
 static task_t *select_next_task(void)
 {
-    for (unsigned int i = 0; i < TASK_MAX; i++) {
+    const unsigned int normal_slots =
+        TASK_MAX - 1;
+
+    for (unsigned int i = 0;
+         i < normal_slots;
+         i++) {
 
         unsigned int slot =
-            (next_slot + i) % TASK_MAX;
+            (next_slot + i) % normal_slots;
 
         if (tasks[slot].state == TASK_READY) {
 
-            next_slot = (slot + 1) % TASK_MAX;
+            next_slot =
+                (slot + 1) % normal_slots;
 
             return &tasks[slot];
         }
     }
 
-    return NULL;
+    return idle_task;
 }
-
 
 static void reap_task(task_t *task)
 {
@@ -341,7 +449,57 @@ bool task_get_info(
     info->stack_size = task->stack_size;
     info->switches = task->switches;
 
+    info->stack_used = task_stack_used(task);
+
+    info->runtime_us = task->runtime_us;
+
+    if (task == current_task) {
+
+        info->runtime_us +=
+            time_us_64() - dispatch_started_us;
+    }
+
     return true;
+}
+
+void scheduler_get_stats(scheduler_stats_t *stats)
+{
+    if (!stats)
+        return;
+
+    memset(stats, 0, sizeof(*stats));
+
+    if (!scheduler_running)
+        return;
+
+    uint64_t now = time_us_64();
+
+    stats->elapsed_us =
+        now - scheduler_started_us;
+
+    stats->active_us = total_active_us;
+    stats->idle_us = total_idle_us;
+
+    stats->dispatches = total_dispatches;
+
+    /*
+     * Include the current dispatch interval.
+     */
+    if (current_task) {
+
+        uint64_t elapsed =
+            now - dispatch_started_us;
+
+        if (current_task == idle_task)
+            stats->idle_us += elapsed;
+        else
+            stats->active_us += elapsed;
+    }
+
+    stats->scheduler_us =
+        stats->elapsed_us
+        - stats->active_us
+        - stats->idle_us;
 }
 
 
@@ -376,6 +534,25 @@ _Noreturn void scheduler_start(void)
 
     check_interrupts();
 
+    int idle_id = create_task(
+        "idle",
+        idle_entry,
+        NULL,
+        2048,
+        true
+    );
+
+    if (idle_id < 0)
+        kernel_panic("Failed to create idle task");
+
+    idle_task = &tasks[idle_id - 1];
+
+    total_active_us = 0;
+    total_idle_us = 0;
+    total_dispatches = 0;
+
+    scheduler_started_us = time_us_64();
+
     scheduler_running = true;
 
     while (1) {
@@ -384,11 +561,6 @@ _Noreturn void scheduler_start(void)
 
         task_t *next = select_next_task();
 
-        if (!next) {
-            tight_loop_contents();
-            continue;
-        }
-
         check_stack(next);
 
         current_task = next;
@@ -396,25 +568,40 @@ _Noreturn void scheduler_start(void)
         next->state = TASK_RUNNING;
         next->switches++;
 
-        /*
-         * Save the scheduler context and
-         * resume the selected task.
-         */
+        total_dispatches++;
+
+        dispatch_started_us = time_us_64();
+
         context_switch(
             &scheduler_context,
             &next->context
         );
 
         /*
-         * Execution resumes here when the
-         * task yields, sleeps or exits.
+         * Execution has returned to the scheduler.
+         * Measure time spent in the dispatched
+         * context, including interrupt service time.
          */
+        uint64_t elapsed =
+            time_us_64() - dispatch_started_us;
+
+        next->runtime_us += elapsed;
+
+        if (next == idle_task)
+            total_idle_us += elapsed;
+        else
+            total_active_us += elapsed;
+
         current_task = NULL;
 
         check_interrupts();
         check_stack(next);
 
         if (next->state == TASK_ZOMBIE) {
+
+            if (next == idle_task)
+                kernel_panic("Idle task terminated");
+
             reap_task(next);
         }
     }
