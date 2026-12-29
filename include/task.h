@@ -39,6 +39,9 @@ typedef struct {
 
     uint32_t switches;
     uint64_t runtime_us;
+    
+    uint32_t preemptions;
+    bool preempt_enabled;
 } task_info_t;
 
 typedef struct {

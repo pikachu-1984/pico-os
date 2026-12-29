@@ -535,6 +535,8 @@ bool task_get_info(
     info->state = task->state;
     info->stack_size = task->stack_size;
     info->switches = task->switches;
+    info->preemptions = task->preemptions;
+    info->preempt_enabled = task->preempt_enabled;
 
     info->stack_used = task_stack_used(task);
 

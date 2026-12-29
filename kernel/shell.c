@@ -426,6 +426,7 @@ static void cmd_ps(void)
     console_puts(
         "PID  NAME             STATE"
         "       STACK USED    SWITCHES"
+        "    PREEMPTIONS"
         "    TIME(ms)\n"
     );
 
@@ -438,13 +439,14 @@ static void cmd_ps(void)
             buffer,
             sizeof(buffer),
             "%-4d %-16s %-11s "
-            "%5zu/%-7zu %-11lu %llu\n",
+            "%5zu/%-7zu %-11lu %-11lu %llu\n",
             info.id,
             info.name,
             task_state_name(info.state),
             info.stack_used,
             info.stack_size,
             (unsigned long)info.switches,
+            (unsigned long)info.preemptions,
             (unsigned long long)
                 (info.runtime_us / 1000)
         );
