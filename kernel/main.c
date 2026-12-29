@@ -20,6 +20,9 @@ static void shell_task(void *arg)
     shell_init();
 
     while (1) {
+
+        console_wait_rx();
+
         shell_poll();
 
         task_yield();
@@ -52,7 +55,7 @@ int main(void)
 
     console_puts("\n");
     console_puts("================================\n");
-    console_puts("         PicoOS v0.0.4\n");
+    console_puts("         PicoOS v0.0.5\n");
     console_puts("     RP2350 / Hazard3 RISC-V\n");
     console_puts("================================\n");
     console_puts("\n");
@@ -78,6 +81,12 @@ int main(void)
     }
 
     console_puts("[ OK ] Kernel timer: 100 Hz\n");
+
+    console_rx_init();
+
+    console_puts(
+        "[ OK ] UART receive interrupts enabled\n"
+    );
 
     if (task_create("shell", shell_task,
                     NULL, 8192) < 0) {

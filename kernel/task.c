@@ -9,6 +9,7 @@
 
 #include "pico.h"
 #include "pico/time.h"
+#include "hardware/sync.h"
 
 #define STACK_MIN_SIZE  1024u
 #define STACK_GUARD_SIZE  16u
@@ -18,7 +19,7 @@ typedef struct {
     int id;
     char name[TASK_NAME_MAX];
 
-    task_state_t state;
+    volatile task_state_t state;
     context_t context;
 
     task_entry_t entry;
@@ -320,6 +321,84 @@ void task_yield(void)
 }
 
 
+void task_event_wait(task_event_t *event)
+{
+    task_t *task = require_current_task();
+
+    if (!event)
+        kernel_panic("Invalid task event");
+
+    while (1) {
+
+        uint32_t irq_state =
+            save_and_disable_interrupts();
+
+        /*
+         * Consume a previously signaled event.
+         */
+        if (event->pending) {
+
+            event->pending = false;
+
+            restore_interrupts(irq_state);
+
+            return;
+        }
+
+        /*
+         * Each event currently supports
+         * a single waiting task.
+         */
+        if (event->waiter_id != 0) {
+            kernel_panic("Event already has waiter");
+        }
+
+        event->waiter_id = task->id;
+
+        task->state = TASK_BLOCKED;
+
+        /*
+         * Restore interrupts before switching.
+         *
+         * An interrupt arriving here may make
+         * the task READY again. This is safe
+         * with cooperative scheduling.
+         */
+        restore_interrupts(irq_state);
+
+        context_switch(
+            &task->context,
+            &scheduler_context
+        );
+
+        /*
+         * When resumed, loop back and
+         * consume the pending event.
+         */
+    }
+}
+
+void task_event_signal(task_event_t *event)
+{
+    uint32_t irq_state =
+        save_and_disable_interrupts();
+
+    event->pending = true;
+
+    int id = event->waiter_id;
+
+    if (id > 0) {
+
+        task_t *task = &tasks[id - 1];
+
+        event->waiter_id = 0;
+
+        task->state = TASK_READY;
+    }
+
+    restore_interrupts(irq_state);
+}
+
 void task_sleep(uint32_t ms)
 {
     if (ms == 0) {
@@ -517,6 +596,9 @@ const char *task_state_name(task_state_t state)
 
         case TASK_SLEEPING:
             return "SLEEPING";
+
+        case TASK_BLOCKED:
+            return "BLOCKED";
 
         case TASK_ZOMBIE:
             return "ZOMBIE";

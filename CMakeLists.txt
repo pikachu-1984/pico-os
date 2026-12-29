@@ -43,6 +43,7 @@ target_link_libraries(pico_os
     pico_time
     hardware_sync
     hardware_exception
+    hardware_irq
 )
 
 target_compile_options(pico_os PRIVATE

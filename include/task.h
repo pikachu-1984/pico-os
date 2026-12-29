@@ -15,8 +15,19 @@ typedef enum {
     TASK_READY,
     TASK_RUNNING,
     TASK_SLEEPING,
+    TASK_BLOCKED,
     TASK_ZOMBIE
 } task_state_t;
+
+typedef struct {
+    volatile bool pending;
+    volatile int waiter_id;
+} task_event_t;
+
+#define TASK_EVENT_INIT { false, 0 }
+
+void task_event_wait(task_event_t *event);
+void task_event_signal(task_event_t *event);
 
 typedef struct {
     int id;

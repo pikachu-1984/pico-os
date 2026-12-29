@@ -58,6 +58,34 @@ static void print_percentage(
     console_puts("%\n");
 }
 
+static void cmd_uartstat(void)
+{
+    uart_rx_stats_t stats;
+
+    console_get_rx_stats(&stats);
+
+    console_puts("\nUART RX statistics:\n");
+
+    console_puts("  Bytes received : ");
+    console_putdec(stats.received);
+    console_puts("\n");
+
+    console_puts("  Bytes dropped  : ");
+    console_putdec(stats.dropped);
+    console_puts("\n");
+
+    console_puts("  Interrupts     : ");
+    console_putdec(stats.interrupts);
+    console_puts("\n");
+
+    console_puts("  Buffer         : ");
+    console_putdec(stats.buffered);
+
+    console_puts(" / ");
+    console_putdec(stats.capacity);
+    console_puts(" bytes\n");
+}
+
 //End of helper functions
 
 static uint32_t read_mhartid(void)
@@ -116,6 +144,7 @@ static void show_help(void)
         {"led on",     "Turn LED on"},
         {"led off",    "Turn LED off"},
         {"echo",       "Print text"},
+        {"uartstat",   "Show UART receive statistics"},
         {"clear",      "Clear terminal"},
         {"ticks",      "Kernel tick counter"},
         {"led blink",  "Blink the LED"},
@@ -660,6 +689,9 @@ static void execute_command(const char *cmd)
     }
     else if (strcmp(cmd, "echo") == 0) {
         console_puts("\n");
+    }
+    else if (strcmp(cmd, "uartstat") == 0) {
+        cmd_uartstat();
     }
     else if (strcmp(cmd, "clear") == 0) {
         console_puts("\033[2J\033[H");
