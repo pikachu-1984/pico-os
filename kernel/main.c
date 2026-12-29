@@ -102,15 +102,15 @@ int main(void)
     console_puts("[ OK ] Kernel tasks created\n");
     console_puts("[ OK ] Starting scheduler\n");
 
-    console_puts("\n");
-    console_puts("Type 'help' for available commands.\n");
-    console_puts("\n");
-
     softirq_init();
 
     console_puts(
         "[ OK ] Machine software interrupts enabled\n"
     );
+
+    console_puts("\n");
+    console_puts("Type 'help' for available commands.\n");
+    console_puts("\n");
 
     scheduler_start();
 
