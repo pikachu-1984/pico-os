@@ -15,6 +15,7 @@
 #include "timer.h"
 #include "task.h"
 #include "context.h"
+#include "softirq.h"
 
 #define SHELL_BUFFER_SIZE 128
 
@@ -88,6 +89,98 @@ static void cmd_uartstat(void)
 
 //End of helper functions
 
+static volatile bool preempt_stop;
+
+static volatile uint32_t preempt_counter[2];
+static volatile bool preempt_done[2];
+
+static void preempt_worker(void *arg)
+{
+    unsigned id = (unsigned)(uintptr_t)arg;
+
+    task_preempt_enable();
+
+    while (!preempt_stop) {
+        preempt_counter[id]++;
+    }
+
+    task_preempt_disable();
+
+    preempt_done[id] = true;
+}
+
+static void run_preempt_test(void)
+{
+    preempt_stop = false;
+
+    preempt_counter[0] = 0;
+    preempt_counter[1] = 0;
+
+    preempt_done[0] = false;
+    preempt_done[1] = false;
+
+    console_puts("Starting CPU-bound tasks...\n");
+
+    int a = task_create(
+        "busy-a", preempt_worker,
+        (void *)(uintptr_t)0, 4096
+    );
+
+    int b = task_create(
+        "busy-b", preempt_worker,
+        (void *)(uintptr_t)1, 4096
+    );
+
+    if (a <= 0 || b <= 0) {
+        preempt_stop = true;
+
+        while ((a > 0 && !preempt_done[0]) ||
+               (b > 0 && !preempt_done[1])) {
+            task_sleep(10);
+        }
+
+        console_puts("[FAIL] Task creation\n");
+        return;
+    }
+
+    task_sleep(200);
+
+    uint32_t a1 = preempt_counter[0];
+    uint32_t b1 = preempt_counter[1];
+
+    task_sleep(200);
+
+    uint32_t a2 = preempt_counter[0];
+    uint32_t b2 = preempt_counter[1];
+
+    preempt_stop = true;
+
+    while (!preempt_done[0] || !preempt_done[1]) {
+        task_sleep(10);
+    }
+
+    if (a1 > 0 && a2 > a1) {
+        console_puts("[PASS] Worker A progressing\n");
+    } else {
+        console_puts("[FAIL] Worker A\n");
+    }
+
+    if (b1 > 0 && b2 > b1) {
+        console_puts("[PASS] Worker B progressing\n");
+    } else {
+        console_puts("[FAIL] Worker B\n");
+    }
+
+    console_puts("[PASS] Shell regained CPU control\n");
+
+    if (a1 > 0 && a2 > a1 &&
+        b1 > 0 && b2 > b1) {
+        console_puts("Preemption test passed.\n");
+    } else {
+        console_puts("Preemption test failed.\n");
+    }
+}
+
 static uint32_t read_mhartid(void)
 {
     uint32_t value;
@@ -147,6 +240,8 @@ static void show_help(void)
         {"uartstat",   "Show UART receive statistics"},
         {"clear",      "Clear terminal"},
         {"ticks",      "Kernel tick counter"},
+        {"irqtest",    "Test machine software interrupt"},
+        {"preempttest","Test preemptive multitasking"},
         {"led blink",  "Blink the LED"},
         {"led stop",   "Stop LED blinking"},
         {"reboot",     "Restart system"},
@@ -638,19 +733,22 @@ static void execute_command(const char *cmd)
     else if (strcmp(cmd, "tasktest") == 0) {
         cmd_tasktest();
     }
+    else if (strcmp(cmd, "preempttest") == 0) {
+        run_preempt_test();
+    }
     else if (strcmp(cmd, "idletest") == 0) {
         cmd_idletest();
     }
     else if (strcmp(cmd, "schedtest") == 0) {
         cmd_schedtest();
     }
-    else if (strcmp(command, "mem") == 0) {
+    else if (strcmp(cmd, "mem") == 0) {
         cmd_mem();
     }
-    else if (strcmp(command, "heaptest") == 0) {
+    else if (strcmp(cmd, "heaptest") == 0) {
         cmd_heaptest();
     }
-    else if (strcmp(command, "heapdouble") == 0) {
+    else if (strcmp(cmd, "heapdouble") == 0) {
         void *ptr = kmalloc(64);
 
         if (!ptr)
@@ -659,7 +757,7 @@ static void execute_command(const char *cmd)
         kfree(ptr);
         kfree(ptr);
     }
-    else if (strcmp(command, "heapbad") == 0) {
+    else if (strcmp(cmd, "heapbad") == 0) {
         uint32_t local = 0;
 
         kfree(&local);
@@ -667,10 +765,10 @@ static void execute_command(const char *cmd)
     else if (strcmp(cmd, "uptime") == 0) {
         show_uptime();
     }
-    else if (strcmp(command, "panic") == 0) {
+    else if (strcmp(cmd, "panic") == 0) {
         kernel_panic("Manual panic requested");
     }
-    else if (strcmp(command, "trap") == 0) {
+    else if (strcmp(cmd, "trap") == 0) {
         trap_test();
     }
     else if (strcmp(cmd, "led on") == 0) {
@@ -696,13 +794,26 @@ static void execute_command(const char *cmd)
     else if (strcmp(cmd, "clear") == 0) {
         console_puts("\033[2J\033[H");
     }
-    else if (strcmp(command, "ticks") == 0) {
+    else if (strcmp(cmd, "ticks") == 0) {
         cmd_ticks();
     }
-    else if (strcmp(command, "led blink") == 0) {
+    else if (strcmp(cmd, "irqtest") == 0) {
+        console_puts(
+            "Testing machine software interrupt...\n"
+        );
+
+        if (softirq_test()) {
+            console_puts("[PASS] Software interrupt\n");
+            } else {
+                console_puts("[FAIL] Software interrupt\n");
+            }
+
+    return;
+    }
+    else if (strcmp(cmd, "led blink") == 0) {
         led_blink_start(500);
     }
-    else if (strcmp(command, "led stop") == 0) {
+    else if (strcmp(cmd, "led stop") == 0) {
         led_blink_stop();
     }
     else if (strcmp(cmd, "reboot") == 0) {

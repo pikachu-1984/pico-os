@@ -10,6 +10,7 @@
 #include "pico.h"
 #include "pico/time.h"
 #include "hardware/sync.h"
+#include "softirq.h"
 
 #define STACK_MIN_SIZE  1024u
 #define STACK_GUARD_SIZE  16u
@@ -35,11 +36,18 @@ typedef struct {
 
     size_t stack_peak;
     uint64_t runtime_us;
+
+    volatile bool preempt_enabled;
+    volatile bool preempt_active;
+    uint32_t preemptions;
+
 } task_t;
 
 static task_t tasks[TASK_MAX];
 
-static task_t *current_task = NULL;
+//static task_t *current_task = NULL;
+
+static task_t * volatile current_task;
 
 static context_t scheduler_context;
 
@@ -689,3 +697,59 @@ _Noreturn void scheduler_start(void)
     }
 }
 
+
+void task_preempt_enable(void)
+{
+    uint32_t irq = save_and_disable_interrupts();
+
+    if (current_task != NULL) {
+        current_task->preempt_enabled = true;
+    }
+
+    restore_interrupts(irq);
+}
+
+void task_preempt_disable(void)
+{
+    uint32_t irq = save_and_disable_interrupts();
+
+    if (current_task != NULL) {
+        current_task->preempt_enabled = false;
+    }
+
+    restore_interrupts(irq);
+}
+
+static bool task_can_preempt(const task_t *task)
+{
+    return task != NULL &&
+           task->state == TASK_RUNNING &&
+           task->preempt_enabled &&
+           !task->preempt_active;
+}
+
+void task_preempt_tick(void)
+{
+    if (task_can_preempt(current_task)) {
+        softirq_request();
+    }
+}
+
+bool task_preempt_begin(void)
+{
+    task_t *task = current_task;
+
+    if (!task_can_preempt(task)) {
+        return false;
+    }
+
+    task->preempt_active = true;
+    task->preemptions++;
+
+    return true;
+}
+
+void task_preempt_finish(void)
+{
+    current_task->preempt_active = false;
+}

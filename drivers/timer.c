@@ -2,6 +2,7 @@
 
 #include "pico/time.h"
 #include "hardware/sync.h"
+#include "task.h"
 
 static volatile uint64_t ticks = 0;
 static repeating_timer_t kernel_timer;
@@ -11,6 +12,8 @@ static bool timer_callback(repeating_timer_t *timer)
     (void)timer;
 
     ticks++;
+
+    task_preempt_tick();
 
     return true;
 }

@@ -8,6 +8,7 @@
 #include "trap.h"
 #include "heap.h"
 #include "task.h"
+#include "softirq.h"
 
 #ifndef __riscv
 #error "PicoOS must be compiled for RISC-V"
@@ -55,7 +56,7 @@ int main(void)
 
     console_puts("\n");
     console_puts("================================\n");
-    console_puts("         PicoOS v0.0.5\n");
+    console_puts("         PicoOS v0.0.6\n");
     console_puts("     RP2350 / Hazard3 RISC-V\n");
     console_puts("================================\n");
     console_puts("\n");
@@ -104,6 +105,12 @@ int main(void)
     console_puts("\n");
     console_puts("Type 'help' for available commands.\n");
     console_puts("\n");
+
+    softirq_init();
+
+    console_puts(
+        "[ OK ] Machine software interrupts enabled\n"
+    );
 
     scheduler_start();
 

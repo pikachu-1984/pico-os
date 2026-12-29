@@ -28,8 +28,10 @@ add_executable(pico_os
     kernel/trap.c
     kernel/heap.c
     kernel/task.c
+    kernel/softirq.c
     arch/riscv/context.S
     arch/riscv/context_test.S
+    arch/riscv/softirq.S
 )
 
 target_include_directories(pico_os PRIVATE include)

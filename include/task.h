@@ -74,4 +74,11 @@ void scheduler_get_stats(scheduler_stats_t *stats);
 
 _Noreturn void scheduler_start(void);
 
+void task_preempt_enable(void);
+void task_preempt_disable(void);
+
+void task_preempt_tick(void);
+bool task_preempt_begin(void);
+void task_preempt_finish(void);
+
 #endif
